@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  AGENT
+  CUSTOMER
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum AuditAction {
+  CREATED
+  STATUS_CHANGE
+  ASSIGNED
+  PRIORITY_CHANGE
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String
+  passwordHash String   @map("password_hash")
+  role         Role     @default(CUSTOMER)
+  tokenVersion Int      @default(0) @map("token_version")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  createdTickets  Ticket[]     @relation("TicketCreatedBy")
+  assignedTickets Ticket[]     @relation("TicketAssignedTo")
+  comments        Comment[]
+  attachments     Attachment[]
+  auditLogs       AuditLog[]
+
+  @@map("users")
+}
+
+model Ticket {
+  id           String         @id @default(uuid())
+  title        String
+  description  String
+  category     String?
+  status       TicketStatus   @default(OPEN)
+  priority     TicketPriority @default(MEDIUM)
+  createdById  String         @map("created_by_id")
+  assignedToId String?        @map("assigned_to_id")
+  version      Int            @default(1)
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  createdBy  User  @relation("TicketCreatedBy", fields: [createdById], references: [id])
+  assignedTo User? @relation("TicketAssignedTo", fields: [assignedToId], references: [id])
+
+  comments    Comment[]
+  attachments Attachment[]
+  auditLogs   AuditLog[]
+
+  // Leftmost Prefix Rule:
+  // 1) Composite index (status, priority, createdAt) sirf baayein se shuru hone wali queries ko tez karta hai.
+  // 2) Isliye status, ya status+priority, ya teeno par filter tez chalega.
+  // 3) Sirf priority ya sirf createdAt par filter karoge toh ye index kaam nahi aayega.
+  @@index([status, priority, createdAt(sort: Desc)], name: "idx_tickets_status_priority_created")
+  @@index([assignedToId], name: "idx_tickets_assigned_to_id")
+  @@index([createdById], name: "idx_tickets_created_by_id")
+  @@map("tickets")
+}
+
+model Comment {
+  id         String   @id @default(uuid())
+  ticketId   String   @map("ticket_id")
+  authorId   String   @map("author_id")
+  body       String
+  isInternal Boolean  @default(false) @map("is_internal")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author User   @relation(fields: [authorId], references: [id])
+
+  @@index([ticketId, createdAt], name: "idx_comments_ticket_created")
+  @@map("comments")
+}
+
+model Attachment {
+  id           String   @id @default(uuid())
+  ticketId     String   @map("ticket_id")
+  fileUrl      String   @map("file_url")
+  fileName     String   @map("file_name")
+  fileSize     Int      @map("file_size")
+  uploadedById String   @map("uploaded_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  ticket     Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  uploadedBy User   @relation(fields: [uploadedById], references: [id])
+
+  @@map("attachments")
+}
+
+model AuditLog {
+  id        String      @id @default(uuid())
+  ticketId  String      @map("ticket_id")
+  actorId   String      @map("actor_id")
+  action    AuditAction
+  oldValue  Json?       @map("old_value")
+  newValue  Json?       @map("new_value")
+  createdAt DateTime    @default(now()) @map("created_at")
+
+  ticket Ticket @relation(fields: [ticketId], references: [id])
+  actor  User   @relation(fields: [actorId], references: [id])
+
+  @@index([ticketId, createdAt], name: "idx_audit_logs_ticket_created")
+  @@map("audit_logs")
+}
